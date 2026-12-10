@@ -1,0 +1,28 @@
+# Root build artifacts
+/bin/
+/dist/
+*.exe
+*.out
+*.test
+
+# Coverage & profiles
+*.prof
+coverage.txt
+
+# Local planning & architecture references (never published)
+/PLAN.md
+/plan.md
+/docs/
+/references/
+
+# Local pxs runtime / backups / exports
+/.pxs/
+*.pxs-tmp.*
+*.pxs-bak.*
+/pxs-replay-*.html
+
+# Editor / OS
+.DS_Store
+/.idea/
+/.vscode/
+*.swp

@@ -1,0 +1,51 @@
+version: 2
+
+project_name: pxs
+
+before:
+  hooks:
+    - CGO_ENABLED=0 go test ./...
+
+builds:
+  - id: pxs
+    main: ./cmd/pxs
+    binary: pxs
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X github.com/proxystacksLab/pxs/internal/config.Version={{.Version}} -X github.com/proxystacksLab/pxs/internal/config.Commit={{.ShortCommit}}
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+
+archives:
+  - id: default
+    formats:
+      - tar.gz
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+    name_template: "pxs_{{.Version}}_{{.Os}}_{{.Arch}}"
+
+checksum:
+  name_template: "checksums.txt"
+
+release:
+  github:
+    owner: '{{ envOrDefault "PXS_RELEASE_OWNER" "proxystacksLab" }}'
+    name: '{{ envOrDefault "PXS_RELEASE_NAME" "pxs" }}'
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^chore:"
