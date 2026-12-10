@@ -377,7 +377,7 @@ func TestPrepareCLIWorktree(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(wtPath, ".git")); err != nil {
 		t.Fatalf("expected .git inside worktree %q: %v", wtPath, err)
 	}
-	if data, err := os.ReadFile(filepath.Join(wtPath, "README.md")); err != nil || string(data) != "# Worktree Test\n" {
+	if data, err := os.ReadFile(filepath.Join(wtPath, "README.md")); err != nil || strings.ReplaceAll(string(data), "\r\n", "\n") != "# Worktree Test\n" {
 		t.Fatalf("expected tracked files checked out in worktree, err=%v data=%q", err, string(data))
 	}
 	if gotBranch := runTestGit(t, wtPath, "rev-parse", "--abbrev-ref", "HEAD"); gotBranch != "pxs/my-feature-1" {

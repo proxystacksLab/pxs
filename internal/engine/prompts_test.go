@@ -184,14 +184,22 @@ func TestPlanModeAddendumAndSubagentRolePromptsShareStaticPrefix(t *testing.T) {
 	mu.Lock()
 	planTurnBody := captured[len(captured)-1]
 	mu.Unlock()
+	var planParsed struct {
+		System []struct {
+			Text string `json:"text"`
+		} `json:"system"`
+	}
+	if err := json.Unmarshal([]byte(planTurnBody), &planParsed); err != nil || len(planParsed.System) < 2 {
+		t.Fatalf("unmarshal Plan mode request JSON failed (blocks=%d): %v", len(planParsed.System), err)
+	}
 	for _, want := range []string{
 		"Active Mode: Plan Mode (Read-Only)",
 		"ExitPlanMode",
 		"Additional Working Directories:",
 		extraDir,
 	} {
-		if !strings.Contains(planTurnBody, want) {
-			t.Fatalf("expected %q in Plan mode request body:\n%s", want, planTurnBody)
+		if !strings.Contains(planParsed.System[1].Text, want) {
+			t.Fatalf("expected %q in Plan mode system[1]:\n%s", want, planParsed.System[1].Text)
 		}
 	}
 
