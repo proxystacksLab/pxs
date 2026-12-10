@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15-intel, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -42,10 +42,12 @@ jobs:
         shell: bash
         run: sh -n scripts/install.sh
 
-      - name: Cross-compile check
+      - name: Cross-compile & Darwin vet check
         shell: bash
         run: |
           set -euo pipefail
+          CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go vet ./...
+          CGO_ENABLED=0 GOOS=darwin  GOARCH=amd64 go vet ./...
           CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -o "$RUNNER_TEMP/pxs-linux-amd64" ./cmd/pxs
           CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -trimpath -o "$RUNNER_TEMP/pxs-linux-arm64" ./cmd/pxs
           CGO_ENABLED=0 GOOS=darwin  GOARCH=amd64 go build -trimpath -o "$RUNNER_TEMP/pxs-darwin-amd64" ./cmd/pxs
