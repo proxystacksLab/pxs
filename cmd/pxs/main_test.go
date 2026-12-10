@@ -660,6 +660,7 @@ func TestStreamJSONSDKSetPermissionModeAndInterrupt(t *testing.T) {
 	workDir := t.TempDir()
 	var requests atomic.Int32
 	entered := make(chan struct{})
+	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/messages" {
 			w.WriteHeader(http.StatusNotFound)
@@ -673,9 +674,16 @@ func TestStreamJSONSDKSetPermissionModeAndInterrupt(t *testing.T) {
 		if flusher, ok := w.(http.Flusher); ok {
 			flusher.Flush()
 		}
-		<-r.Context().Done()
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
 	}))
-	defer srv.Close()
+	defer func() {
+		close(release)
+		srv.CloseClientConnections()
+		srv.Close()
+	}()
 
 	cfg := newStreamSDKTestConfig(t, srv.URL, workDir)
 	h := startStreamSDKHarness(t, cfg, "")

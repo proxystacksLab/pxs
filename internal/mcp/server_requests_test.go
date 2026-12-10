@@ -254,6 +254,7 @@ func TestStreamableHTTPServerRequestOnGETStream(t *testing.T) {
 	}
 	responseCh := make(chan rootsResponse, 1)
 
+	release := make(chan struct{})
 	mux := http.NewServeMux()
 	mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
@@ -263,7 +264,10 @@ func TestStreamableHTTPServerRequestOnGETStream(t *testing.T) {
 			if flusher != nil {
 				flusher.Flush()
 			}
-			<-r.Context().Done()
+			select {
+			case <-r.Context().Done():
+			case <-release:
+			}
 			return
 		}
 		var req struct {
@@ -302,7 +306,11 @@ func TestStreamableHTTPServerRequestOnGETStream(t *testing.T) {
 		}
 	})
 	srv := httptest.NewServer(mux)
-	defer srv.Close()
+	defer func() {
+		close(release)
+		srv.CloseClientConnections()
+		srv.Close()
+	}()
 
 	workDir := t.TempDir()
 	t.Setenv("PXS_HOME", t.TempDir())
