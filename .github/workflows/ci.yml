@@ -26,6 +26,17 @@ jobs:
           go-version: '1.26.x'
           cache: false
 
+      - name: Check gofmt (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          unformatted="$(gofmt -l cmd internal)"
+          if [ -n "$unformatted" ]; then
+            echo "Unformatted files:"
+            echo "$unformatted"
+            exit 1
+          fi
+
       - name: Go vet
         shell: bash
         run: CGO_ENABLED=0 go vet ./...

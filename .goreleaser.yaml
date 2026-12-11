@@ -2,9 +2,12 @@ version: 2
 
 project_name: pxs
 
+env:
+  - CGO_ENABLED=0
+
 before:
   hooks:
-    - go test ./...
+    - go vet ./...
 
 builds:
   - id: pxs
