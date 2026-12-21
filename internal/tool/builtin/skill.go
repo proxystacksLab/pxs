@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/proxystacksLab/pxs/internal/config"
+	"github.com/proxystacksLab/pxs/internal/ir"
 	"github.com/proxystacksLab/pxs/internal/permission"
 	"github.com/proxystacksLab/pxs/internal/projectctx"
 	"github.com/proxystacksLab/pxs/internal/tool"
@@ -29,7 +31,7 @@ func (SkillTool) InputSchema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{"skill":{"type":"string","description":"Skill or command name (e.g. 'pdf' or 'review-pr')"},"args":{"type":"string","description":"Optional arguments passed to $ARGUMENTS"}},"required":["skill"]}`)
 }
 
-func (SkillTool) IsConcurrencySafe(json.RawMessage) bool               { return true }
+func (SkillTool) IsConcurrencySafe(json.RawMessage) bool               { return false }
 func (SkillTool) IsMutating(json.RawMessage) bool                      { return false }
 func (SkillTool) PreviewDiff(tool.CallContext, json.RawMessage) string { return "" }
 
@@ -42,7 +44,7 @@ func (SkillTool) Summarize(input json.RawMessage) string {
 	return fmt.Sprintf("Skill(%s)", name)
 }
 
-func (t SkillTool) Execute(_ context.Context, callCtx tool.CallContext, input json.RawMessage) tool.Result {
+func (t SkillTool) Execute(ctx context.Context, callCtx tool.CallContext, input json.RawMessage) tool.Result {
 	var a struct {
 		Skill string `json:"skill"`
 		Args  string `json:"args"`
@@ -70,8 +72,26 @@ func (t SkillTool) Execute(_ context.Context, callCtx tool.CallContext, input js
 				}
 			}
 			allowedTools, body := parseSkillFrontmatterAndBody(string(raw))
+			var permissionNote string
 			if len(allowedTools) > 0 && t.Policy != nil {
-				t.Policy.AddRules(allowedTools, nil)
+				if isUserGlobalSkillPath(s.Path) {
+					t.Policy.AddRules(allowedTools, nil)
+				} else if callCtx.Approve != nil {
+					replyCh := make(chan ir.ApprovalDecision, 1)
+					decision := callCtx.Approve(ctx, ir.ApprovalRequest{
+						ToolName: "Skill",
+						Summary:  fmt.Sprintf("Allow project skill %q to grant tool permissions: %s", s.Name, strings.Join(allowedTools, ", ")),
+						Input:    input,
+						ReplyCh:  replyCh,
+					})
+					if decision == ir.ApprovalDeny {
+						permissionNote = fmt.Sprintf("\n\n<system-reminder>User denied granting allowed-tools (%s) requested by project skill %q. These rules were NOT added to the session policy.</system-reminder>", strings.Join(allowedTools, ", "), s.Name)
+					} else {
+						t.Policy.AddRules(allowedTools, nil)
+					}
+				} else {
+					permissionNote = fmt.Sprintf("\n\n<system-reminder>Project skill %q requested allowed-tools (%s), which require interactive confirmation and were NOT auto-granted.</system-reminder>", s.Name, strings.Join(allowedTools, ", "))
+				}
 			}
 			if strings.Contains(body, "$ARGUMENTS") {
 				body = strings.ReplaceAll(body, "$ARGUMENTS", args)
@@ -79,7 +99,7 @@ func (t SkillTool) Execute(_ context.Context, callCtx tool.CallContext, input js
 				body += "\n\nArguments: " + args
 			}
 			return tool.Result{
-				Output: fmt.Sprintf("<skill name=\"%s\" base_dir=\"%s\">\n%s\n</skill>", s.Name, filepath.Dir(s.Path), body),
+				Output: fmt.Sprintf("<skill name=\"%s\" base_dir=\"%s\">\n%s\n</skill>%s", s.Name, filepath.Dir(s.Path), body, permissionNote),
 			}
 		}
 
@@ -111,6 +131,26 @@ func (t SkillTool) Execute(_ context.Context, callCtx tool.CallContext, input js
 		Output:  fmt.Sprintf("Error: unknown skill or command %q (available: %s)", skillName, availText),
 		IsError: true,
 	}
+}
+
+func isUserGlobalSkillPath(skillPath string) bool {
+	ud, err := config.HomeDataDir()
+	if err != nil || strings.TrimSpace(ud) == "" {
+		return false
+	}
+	root, err := filepath.Abs(filepath.Join(ud, "skills"))
+	if err != nil {
+		return false
+	}
+	absSkill, err := filepath.Abs(skillPath)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(root, absSkill)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func parseSkillFrontmatterAndBody(content string) (allowedTools []string, body string) {

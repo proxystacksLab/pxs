@@ -279,4 +279,38 @@ func TestManagedWorktreePathDoesNotTriggerFalseGovernanceBlock(t *testing.T) {
 	if res := pol.CheckFileWrite(filepath.Join(repoRoot, ".pxs", "settings.json")); res.Decision != permission.DecisionAsk {
 		t.Fatalf("expected parent repo .pxs/settings.json to remain protected Ask, got %+v", res)
 	}
+	if res := pol.CheckFileRead(wtDir); res.Decision != permission.DecisionAllow {
+		t.Fatalf("expected managed worktree root itself to allow reads for Glob/Grep, got %+v", res)
+	}
+}
+
+func TestShellPrefixWordBoundaryAndSubcommandRules(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	workDir := t.TempDir()
+	pol := permission.NewPolicy(config.PermDefault, workDir)
+	pol.AddRules([]string{"Bash(git status:*)", "Bash(echo:*)"}, []string{"Bash(rm -rf:*)"})
+	pol.AddAskRules([]string{"Bash(git commit:*)"})
+
+	// Word-boundary enforcement: prefix:* matches exact command or space/tab-separated args only.
+	if res := pol.CheckShell("git status"); res.Decision != permission.DecisionAllow {
+		t.Fatalf("expected exact prefix match allowed, got %+v", res)
+	}
+	if res := pol.CheckShell("git status -s"); res.Decision != permission.DecisionAllow {
+		t.Fatalf("expected space-delimited prefix match allowed, got %+v", res)
+	}
+	if res := pol.CheckShell("echofoo bar"); res.Decision != permission.DecisionAsk {
+		t.Fatalf("expected Bash(echo:*) NOT to match echofoo, got %+v", res)
+	}
+
+	// Subcommand deny enforcement across chained shell lists and sudo wrapper.
+	for _, cmd := range []string{"ls && rm -rf build", "echo ok; sudo rm -rf dist"} {
+		if res := pol.CheckShell(cmd); res.Decision != permission.DecisionDeny {
+			t.Fatalf("expected chained command %q to be denied, got %+v", cmd, res)
+		}
+	}
+
+	// Subcommand ask enforcement across chained commands.
+	if res := pol.CheckShell("echo ok && git commit -m test"); res.Decision != permission.DecisionAsk {
+		t.Fatalf("expected chained ask subcommand to require confirmation, got %+v", res)
+	}
 }

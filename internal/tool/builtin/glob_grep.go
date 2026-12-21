@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -59,8 +60,22 @@ func (GlobTool) Execute(ctx context.Context, callCtx tool.CallContext, input jso
 		return tool.Result{Output: "No matching files found."}
 	}
 	var sb strings.Builder
+	kept := 0
 	for _, m := range matches {
+		if callCtx.CanReadFile != nil {
+			abs := m.AbsPath
+			if abs == "" {
+				abs = filepath.Join(root, filepath.FromSlash(m.RelPath))
+			}
+			if !callCtx.CanReadFile(abs) {
+				continue
+			}
+		}
 		sb.WriteString(m.RelPath + "\n")
+		kept++
+	}
+	if kept == 0 {
+		return tool.Result{Output: "No matching files found."}
 	}
 	if len(matches) == 300 {
 		sb.WriteString("... (results capped at 300 files; refine your glob pattern)\n")
@@ -135,8 +150,16 @@ func (GrepTool) Execute(ctx context.Context, callCtx tool.CallContext, input jso
 	}
 
 	var sb strings.Builder
+	kept := 0
 	for _, h := range hits {
+		if callCtx.CanReadFile != nil && !callCtx.CanReadFile(filepath.Join(root, filepath.FromSlash(h.RelPath))) {
+			continue
+		}
 		fmt.Fprintf(&sb, "%s:%d: %s\n", h.RelPath, h.LineNum, h.Line)
+		kept++
+	}
+	if kept == 0 {
+		return tool.Result{Output: "No matches found."}
 	}
 	if len(hits) == 200 {
 		sb.WriteString("... (capped at 200 matches; narrow pattern or pass glob filter)\n")

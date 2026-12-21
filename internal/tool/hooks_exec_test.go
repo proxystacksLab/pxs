@@ -6,7 +6,9 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/proxystacksLab/pxs/internal/config"
 	"github.com/proxystacksLab/pxs/internal/ir"
@@ -319,5 +321,48 @@ func TestStreamingExecutorHookContextAndPostToolBlock(t *testing.T) {
 		if !strings.Contains(gotText, want) {
 			t.Fatalf("expected %q in tool result text:\n%s", want, gotText)
 		}
+	}
+}
+
+func TestStreamingExecutorHookMatcherPreservesUnmatchedParallelism(t *testing.T) {
+	workDir := t.TempDir()
+	var inFlight, maxInFlight atomic.Int32
+	slowRead := captureTool{
+		name: "Read",
+		safe: true,
+		onExecute: func(json.RawMessage) tool.Result {
+			cur := inFlight.Add(1)
+			for {
+				prev := maxInFlight.Load()
+				if cur <= prev || maxInFlight.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+			time.Sleep(120 * time.Millisecond)
+			inFlight.Add(-1)
+			return tool.Result{Output: "ok"}
+		},
+	}
+	reg := tool.NewRegistry(slowRead)
+	pol := permission.NewPolicy(config.PermDefault, workDir)
+	bundle := &projectctx.Bundle{
+		WorkDir: workDir,
+		PreToolUse: []projectctx.HookEntry{
+			{
+				Matcher: "Bash",
+				Hooks:   []projectctx.HookCommand{{Type: "command", Command: "exit 0"}},
+			},
+		},
+	}
+
+	exec := tool.NewStreamingExecutor(context.Background(), reg, pol, bundle, tool.CallContext{WorkDir: workDir}, nil, nil)
+	exec.Submit(ir.ToolUse("r1", "Read", json.RawMessage(`{"file_path":"a.go"}`)))
+	exec.Submit(ir.ToolUse("r2", "Read", json.RawMessage(`{"file_path":"b.go"}`)))
+	res := exec.WaitAll()
+	if len(res) != 2 || res[0].IsError || res[1].IsError {
+		t.Fatalf("unexpected Read results: %+v", res)
+	}
+	if maxInFlight.Load() < 2 {
+		t.Fatalf("expected Read tools to execute concurrently despite unrelated Bash hook, maxInFlight=%d", maxInFlight.Load())
 	}
 }

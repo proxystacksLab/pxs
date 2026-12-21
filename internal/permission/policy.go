@@ -344,7 +344,7 @@ func (p *Policy) CheckShell(cmdLine string) CheckResult {
 	if reason := detectCatastrophicCommand(ins); reason != "" {
 		return CheckResult{Decision: DecisionDeny, Reason: reason}
 	}
-	if matched, rule := p.matchRules(true, []string{"Bash"}, strings.TrimSpace(cmdLine), strings.TrimSpace(cmdLine)); matched {
+	if matched, rule := p.matchShellRules(true, cmdLine, ins); matched {
 		return CheckResult{
 			Decision: DecisionDeny,
 			Reason:   "Denied by permission rule: " + rule,
@@ -390,7 +390,7 @@ func (p *Policy) CheckShell(cmdLine string) CheckResult {
 
 	// Banned inline code execution (`bash -c`, `python -c`, `node -e`) can NEVER match a broad prefix rule.
 	ruleKey := deriveShellRuleKey(cmdLine, ins, hasBannedInline)
-	askMatched, askRule := p.matchAskRules([]string{"Bash"}, strings.TrimSpace(cmdLine), strings.TrimSpace(cmdLine))
+	askMatched, askRule := p.matchShellAskRules(cmdLine, ins)
 
 	if allSafeRead {
 		if askMatched && !p.isSessionAllowed(ruleKey) {
@@ -633,6 +633,50 @@ func (p *Policy) matchRules(deny bool, tools []string, absTarget, rawTarget stri
 	return p.matchesRuleList(rules, tools, absTarget, rawTarget)
 }
 
+func (p *Policy) matchShellRules(deny bool, cmdLine string, ins ShellInspection) (bool, string) {
+	trimmed := strings.TrimSpace(cmdLine)
+	if matched, rule := p.matchRules(deny, []string{"Bash"}, trimmed, trimmed); matched {
+		return true, rule
+	}
+	for _, c := range ins.Commands {
+		if len(c.EffectiveArgv) > 0 {
+			sub := strings.TrimSpace(strings.Join(c.EffectiveArgv, " "))
+			if matched, rule := p.matchRules(deny, []string{"Bash"}, sub, sub); matched {
+				return true, rule
+			}
+		}
+		if len(c.RawArgv) > 0 {
+			rawSub := strings.TrimSpace(strings.Join(c.RawArgv, " "))
+			if matched, rule := p.matchRules(deny, []string{"Bash"}, rawSub, rawSub); matched {
+				return true, rule
+			}
+		}
+	}
+	return false, ""
+}
+
+func (p *Policy) matchShellAskRules(cmdLine string, ins ShellInspection) (bool, string) {
+	trimmed := strings.TrimSpace(cmdLine)
+	if matched, rule := p.matchAskRules([]string{"Bash"}, trimmed, trimmed); matched {
+		return true, rule
+	}
+	for _, c := range ins.Commands {
+		if len(c.EffectiveArgv) > 0 {
+			sub := strings.TrimSpace(strings.Join(c.EffectiveArgv, " "))
+			if matched, rule := p.matchAskRules([]string{"Bash"}, sub, sub); matched {
+				return true, rule
+			}
+		}
+		if len(c.RawArgv) > 0 {
+			rawSub := strings.TrimSpace(strings.Join(c.RawArgv, " "))
+			if matched, rule := p.matchAskRules([]string{"Bash"}, rawSub, rawSub); matched {
+				return true, rule
+			}
+		}
+	}
+	return false, ""
+}
+
 func (p *Policy) matchAskRules(tools []string, absTarget, rawTarget string) (bool, string) {
 	p.mu.RLock()
 	rules := append([]string(nil), p.askRules...)
@@ -725,7 +769,10 @@ func matchPermRule(rule, toolName, absTarget, relTarget, rawTarget string) bool 
 	if strings.EqualFold(toolName, "Bash") {
 		if strings.HasSuffix(spec, ":*") {
 			prefix := strings.TrimSuffix(spec, ":*")
-			return rawTarget == prefix || strings.HasPrefix(rawTarget, prefix+" ") || strings.HasPrefix(rawTarget, prefix)
+			if prefix == "" {
+				return true
+			}
+			return rawTarget == prefix || strings.HasPrefix(rawTarget, prefix+" ") || strings.HasPrefix(rawTarget, prefix+"\t")
 		}
 		return wildcardMatch(spec, rawTarget)
 	}
@@ -816,7 +863,7 @@ func checkProtectedGovernancePath(absTarget, workDir string) string {
 	// <worktree>/.pxs/*, <worktree>/.git/hooks/*, and parent <repo>/.pxs/* remain protected.
 	if workDir != "" {
 		workSlash := strings.TrimRight(filepath.ToSlash(workDir), "/")
-		if strings.Contains(workSlash, "/.pxs/worktrees/") && strings.HasPrefix(slash, workSlash+"/") {
+		if strings.Contains(workSlash, "/.pxs/worktrees/") && (slash == workSlash || strings.HasPrefix(slash, workSlash+"/")) {
 			slash = strings.TrimPrefix(slash, workSlash)
 		}
 	}

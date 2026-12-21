@@ -222,3 +222,70 @@ func TestRegistryDisableAndApplyPatchProfileFiltering(t *testing.T) {
 		t.Fatal("disabled tool must not be resolvable")
 	}
 }
+
+func TestSearchExtraToolsDeferAndExecuteExtraTool(t *testing.T) {
+	readCore := mockTimedTool{name: "Read", safe: true}
+	reg := tool.NewRegistry(readCore)
+	idx := tool.NewExtraIndex(reg)
+	searchTool := &tool.SearchExtraToolsTool{Index: idx, DeferActivation: true}
+	execProxy := &tool.ExecuteExtraTool{Registry: reg}
+	reg.RegisterCore(searchTool)
+	reg.RegisterCore(execProxy)
+
+	idx.Add(mockTimedTool{name: "mcp__demo__writeIssue", safe: false})
+	idx.Add(mockTimedTool{name: "mcp__demo__readIssue", safe: true})
+
+	beforeSpecs := len(reg.ActiveSpecs(false))
+	sRes := searchTool.Execute(context.Background(), tool.CallContext{}, json.RawMessage(`{"query":"issue"}`))
+	if sRes.IsError {
+		t.Fatalf("SearchExtraTools failed: %s", sRes.Output)
+	}
+	if len(reg.ActiveSpecs(false)) != beforeSpecs {
+		t.Fatalf("DeferActivation=true must keep ActiveSpecs stable for prompt caching (before=%d after=%d)", beforeSpecs, len(reg.ActiveSpecs(false)))
+	}
+	if !strings.Contains(sRes.Output, "ExecuteExtraTool") || !strings.Contains(sRes.Output, "input_schema:") {
+		t.Fatalf("expected ExecuteExtraTool hint and input_schema in search output:\n%s", sRes.Output)
+	}
+
+	// Concurrency/mutation delegation
+	if !execProxy.IsConcurrencySafe(json.RawMessage(`{"tool_name":"mcp__demo__readIssue","params":{}}`)) {
+		t.Fatal("expected ExecuteExtraTool to delegate IsConcurrencySafe=true for read-only MCP tool")
+	}
+	if execProxy.IsMutating(json.RawMessage(`{"tool_name":"mcp__demo__readIssue","params":{}}`)) {
+		t.Fatal("expected ExecuteExtraTool to delegate IsMutating=false for read-only MCP tool")
+	}
+	if execProxy.IsConcurrencySafe(json.RawMessage(`{"tool_name":"mcp__demo__writeIssue","params":{}}`)) {
+		t.Fatal("expected ExecuteExtraTool to delegate IsConcurrencySafe=false for mutating MCP tool")
+	}
+	if !execProxy.IsMutating(json.RawMessage(`{"tool_name":"mcp__demo__writeIssue","params":{}}`)) {
+		t.Fatal("expected ExecuteExtraTool to delegate IsMutating=true for mutating MCP tool")
+	}
+
+	// Core tool wrapping must be refused
+	coreRes := execProxy.Execute(context.Background(), tool.CallContext{}, json.RawMessage(`{"tool_name":"Read","params":{"file_path":"a.go"}}`))
+	if !coreRes.IsError || !strings.Contains(coreRes.Output, "core tool") {
+		t.Fatalf("expected ExecuteExtraTool to refuse core tool Read, got %+v", coreRes)
+	}
+
+	// Unknown deferred tool must error cleanly
+	unkRes := execProxy.Execute(context.Background(), tool.CallContext{}, json.RawMessage(`{"tool_name":"mcp__demo__missing","params":{}}`))
+	if !unkRes.IsError {
+		t.Fatalf("expected error for unknown deferred tool, got %+v", unkRes)
+	}
+
+	// Mutating deferred tool is denied in Plan mode via StreamingExecutor
+	pol := permission.NewPolicy(config.PermPlanOnly, t.TempDir())
+	exec := tool.NewStreamingExecutor(context.Background(), reg, pol, nil, tool.CallContext{}, nil, nil)
+	exec.Submit(ir.ToolUse("e1", "ExecuteExtraTool", json.RawMessage(`{"tool_name":"mcp__demo__writeIssue","params":{}}`)))
+	exec.Submit(ir.ToolUse("e2", "ExecuteExtraTool", json.RawMessage(`{"tool_name":"mcp__demo__readIssue","params":{}}`)))
+	results := exec.WaitAll()
+	if len(results) != 2 {
+		t.Fatalf("expected 2 results, got %d", len(results))
+	}
+	if !results[0].IsError || !strings.Contains(results[0].ResultText(), "Plan mode") {
+		t.Fatalf("expected mutating deferred tool blocked in Plan mode, got %+v", results[0])
+	}
+	if results[1].IsError {
+		t.Fatalf("expected read-only deferred tool allowed in Plan mode, got %+v", results[1])
+	}
+}

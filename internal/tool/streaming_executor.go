@@ -137,7 +137,7 @@ func (se *StreamingExecutor) dispatchLoop() {
 		}
 
 		permRes := se.checkPermission(t, slot.block.Input)
-		canRunParallel := t.IsConcurrencySafe(slot.block.Input) && permRes.Decision == permission.DecisionAllow && !se.hasPreToolHooks()
+		canRunParallel := t.IsConcurrencySafe(slot.block.Input) && permRes.Decision == permission.DecisionAllow && !se.hasMatchingPreToolHooks(slot.block.Name)
 
 		if canRunParallel {
 			se.rwBarrier.RLock()
@@ -158,12 +158,12 @@ func (se *StreamingExecutor) dispatchLoop() {
 	}
 }
 
-func (se *StreamingExecutor) hasPreToolHooks() bool {
+func (se *StreamingExecutor) hasMatchingPreToolHooks(toolName string) bool {
 	if se.hooks == nil {
 		return false
 	}
 	if b, ok := se.hooks.(*projectctx.Bundle); ok {
-		return b != nil && len(b.PreToolUse) > 0
+		return b != nil && b.HasPreToolUseMatch(toolName)
 	}
 	return true
 }
@@ -179,6 +179,24 @@ func (se *StreamingExecutor) checkPermission(t Tool, input json.RawMessage) perm
 		}
 		_ = json.Unmarshal(input, &args)
 		return se.policy.CheckShell(args.Command)
+
+	case "Read":
+		var args struct {
+			FilePath string `json:"file_path"`
+		}
+		_ = json.Unmarshal(input, &args)
+		return se.policy.CheckFileRead(args.FilePath)
+
+	case "Glob", "Grep":
+		var args struct {
+			Path string `json:"path"`
+		}
+		_ = json.Unmarshal(input, &args)
+		target := strings.TrimSpace(args.Path)
+		if target == "" {
+			target = se.callCtx.WorkDir
+		}
+		return se.policy.CheckFileRead(target)
 
 	case "Write", "Edit", "MultiEdit":
 		var args struct {
@@ -351,6 +369,11 @@ func (se *StreamingExecutor) runSingle(t Tool, block ir.ContentBlock) ir.Content
 
 	cctx := se.callCtx
 	cctx.Approve = se.askApprove
+	if cctx.CanReadFile == nil && se.policy != nil {
+		cctx.CanReadFile = func(absPath string) bool {
+			return se.policy.CheckFileRead(absPath).Decision != permission.DecisionDeny
+		}
+	}
 	cctx.EmitProgress = func(text string) {
 		se.emit(ir.EngineEvent{
 			Type:       ir.EventToolProgress,

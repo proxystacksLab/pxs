@@ -85,6 +85,9 @@ func (EditTool) Execute(ctx context.Context, callCtx tool.CallContext, input jso
 			IsError: true,
 		}
 	}
+	if staleErr := checkStaleRead(callCtx, absPath, a.FilePath); staleErr != "" {
+		return tool.Result{Output: staleErr, IsError: true}
+	}
 
 	oldText, err := readTextFileForTool(ctx, callCtx, absPath)
 	if err != nil {

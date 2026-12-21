@@ -107,6 +107,9 @@ func (MultiEditTool) Execute(ctx context.Context, callCtx tool.CallContext, inpu
 			IsError: true,
 		}
 	}
+	if staleErr := checkStaleRead(callCtx, absPath, a.FilePath); staleErr != "" {
+		return tool.Result{Output: staleErr, IsError: true}
+	}
 	oldText, err := readTextFileForTool(ctx, callCtx, absPath)
 	if err != nil {
 		return tool.Result{Output: fmt.Sprintf("Error reading %s: %v", a.FilePath, err), IsError: true}

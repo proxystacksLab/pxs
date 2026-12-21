@@ -90,6 +90,9 @@ func (NotebookEditTool) Execute(_ context.Context, callCtx tool.CallContext, inp
 	if _, readOK := callCtx.Tracker.HasRead(absPath); !readOK {
 		return tool.Result{Output: fmt.Sprintf("Error: you must call Read(%q) before editing it.", a.NotebookPath), IsError: true}
 	}
+	if staleErr := checkStaleRead(callCtx, absPath, a.NotebookPath); staleErr != "" {
+		return tool.Result{Output: staleErr, IsError: true}
+	}
 
 	updated, summary, err := applyNotebookEdit(raw, a)
 	if err != nil {

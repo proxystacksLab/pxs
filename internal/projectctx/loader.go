@@ -913,6 +913,25 @@ func (b *Bundle) RunStop(ctx context.Context, sessionID string) {
 	}
 }
 
+// HasPreToolUseMatch reports whether any executable PreToolUse hook matches toolName.
+func (b *Bundle) HasPreToolUseMatch(toolName string) bool {
+	if b == nil {
+		return false
+	}
+	for _, entry := range b.PreToolUse {
+		if !hookMatches(entry.Matcher, toolName) {
+			continue
+		}
+		for _, h := range entry.Hooks {
+			if (strings.EqualFold(strings.TrimSpace(h.Type), "prompt") && strings.TrimSpace(h.Prompt) != "") ||
+				strings.TrimSpace(h.Command) != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func hookMatches(matcher, toolName string) bool {
 	matcher = strings.TrimSpace(matcher)
 	if matcher == "" || matcher == "*" {

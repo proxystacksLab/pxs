@@ -88,6 +88,28 @@ func recordWrittenFileState(callCtx tool.CallContext, absPath string) {
 	}
 }
 
+func checkStaleRead(callCtx tool.CallContext, absPath, displayPath string) string {
+	if callCtx.Tracker == nil || callCtx.FS != nil {
+		return ""
+	}
+	recorded, ok := callCtx.Tracker.HasRead(absPath)
+	if !ok || recorded.IsZero() {
+		return ""
+	}
+	info, err := os.Stat(absPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return fmt.Sprintf("Error: %s was deleted after it was last read. Call Read(%q) or use Write to recreate it.", displayPath, displayPath)
+		}
+		return ""
+	}
+	if !info.ModTime().Equal(recorded) {
+		return fmt.Sprintf("Error: %s was modified externally since your last Read (recorded %s, current %s). Call Read(%q) again before modifying it.",
+			displayPath, recorded.UTC().Format(time.RFC3339Nano), info.ModTime().UTC().Format(time.RFC3339Nano), displayPath)
+	}
+	return ""
+}
+
 func (WriteTool) PreviewDiff(callCtx tool.CallContext, input json.RawMessage) string {
 	var a struct {
 		FilePath string `json:"file_path"`
@@ -125,6 +147,9 @@ func (WriteTool) Execute(ctx context.Context, callCtx tool.CallContext, input js
 				Output:  fmt.Sprintf("Error: %s already exists and has not been read in this session. Call Read(%q) first before overwriting.", a.FilePath, a.FilePath),
 				IsError: true,
 			}
+		}
+		if staleErr := checkStaleRead(callCtx, absPath, a.FilePath); staleErr != "" {
+			return tool.Result{Output: staleErr, IsError: true}
 		}
 	}
 

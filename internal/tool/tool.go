@@ -46,6 +46,7 @@ type CallContext struct {
 	AskUser      func(ctx context.Context, question string, options []string) (string, error)
 	Approve      ApprovalHandler
 	FS           ClientFS
+	CanReadFile  func(absPath string) bool
 }
 
 // Tool is implemented by every built-in, deferred, or MCP-bridged tool in pxs.
@@ -126,6 +127,7 @@ func (ft *FileStateTracker) LockFile(absPath string) func() {
 type Registry struct {
 	mu          sync.RWMutex
 	core        []Tool
+	coreSet     map[string]bool
 	byName      map[string]Tool
 	activeExtra map[string]bool
 	disabled    map[string]bool
@@ -133,6 +135,7 @@ type Registry struct {
 
 func NewRegistry(coreTools ...Tool) *Registry {
 	r := &Registry{
+		coreSet:     make(map[string]bool),
 		byName:      make(map[string]Tool),
 		activeExtra: make(map[string]bool),
 		disabled:    make(map[string]bool),
@@ -181,16 +184,48 @@ func (r *Registry) KeepOnly(names []string) {
 func (r *Registry) RegisterCore(t Tool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.coreSet == nil {
+		r.coreSet = make(map[string]bool)
+	}
 	if _, exists := r.byName[t.Name()]; !exists {
 		r.core = append(r.core, t)
 	}
+	r.coreSet[t.Name()] = true
 	r.byName[t.Name()] = t
 }
 
 func (r *Registry) RegisterExtra(t Tool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.coreSet != nil {
+		delete(r.coreSet, t.Name())
+	}
 	r.byName[t.Name()] = t
+}
+
+// IsCore reports whether name is registered as a core (always-loaded) tool.
+func (r *Registry) IsCore(name string) bool {
+	if r == nil {
+		return false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.coreSet[name]
+}
+
+// LookupExtra resolves a non-disabled deferred/extra tool by exact name.
+// Core tools are intentionally excluded so ExecuteExtraTool cannot wrap them.
+func (r *Registry) LookupExtra(name string) (Tool, bool) {
+	if r == nil {
+		return nil, false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r.disabled[name] || r.coreSet[name] {
+		return nil, false
+	}
+	t, ok := r.byName[name]
+	return t, ok
 }
 
 func (r *Registry) ActivateExtra(name string) bool {

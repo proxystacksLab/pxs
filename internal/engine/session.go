@@ -296,7 +296,8 @@ func NewSessionEngine(cfg *config.Config, opts Options) (*SessionEngine, error) 
 		todoTool,
 	)
 	extraIdx := tool.NewExtraIndex(reg)
-	reg.RegisterCore(&tool.SearchExtraToolsTool{Index: extraIdx})
+	reg.RegisterCore(&tool.SearchExtraToolsTool{Index: extraIdx, DeferActivation: true})
+	reg.RegisterCore(&tool.ExecuteExtraTool{Registry: reg})
 
 	mcpMgr := mcp.NewManager()
 	mcpMgr.ExtraConfigPaths = append([]string(nil), cfg.MCPConfigPaths...)
